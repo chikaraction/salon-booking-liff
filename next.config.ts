@@ -4,13 +4,21 @@ const nextConfig: NextConfig = {
   // Next 16.3 以降の next dev は、AIエージェントを検出するとリポジトリ直下に
   // AGENTS.md(同梱ドキュメントを読めという定型文)を自動生成する。
   // このリポジトリは CLAUDE.md に同じ趣旨のルール(実物で確認する)があるので無効にする
-  // (node_modules/next/dist/docs/01-app/03-api-reference/05-config/01-next-config-js/agentRules.md)
+  // (node_modules/next/dist/docs/app/api-reference/config/next-config-js/agentRules.md)
   agentRules: false,
+  experimental: {
+    // Next 16.5 以降の next dev は、起動のたびに AGENTS.md へ「Next のアップグレードの案内に
+    // 従え」というブロックを書き込む(上の agentRules: false では止まらない)。
+    // false にするとこのブロックと、next dev / next build のアップグレードの案内が止まる。
+    // セキュリティ修正版への追随は Dependabot のアラートと PR で行っているので不要
+    // (node_modules/next/dist/docs/app/api-reference/config/next-config-js/agentUpgrade.md)
+    agentUpgrade: false,
+  },
   logging: {
     // 開発サーバーは既定で Server Action の呼び出しを引数ごとターミナルに出す。
     // login(メールアドレス, パスワード)が平文で残るため無効にする
     // (開発時のみの機能で本番ビルドには影響しない。
-    //  node_modules/next/dist/docs/01-app/03-api-reference/05-config/01-next-config-js/logging.md)
+    //  node_modules/next/dist/docs/app/api-reference/config/next-config-js/logging.md)
     serverFunctions: false,
   },
   // E2E(npm run test:e2e)の開発サーバーは、ふだんの npm run dev と同時に動かせるよう
