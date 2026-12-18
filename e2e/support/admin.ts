@@ -1,6 +1,6 @@
 // 管理画面の操作をまとめた部品。
 
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /**
  * 画面の準備(hydration)が終わるまで待つ。
@@ -17,6 +17,17 @@ export async function waitForHydration(page: Page, elementId: string) {
       Object.keys(element).some((key) => key.startsWith("__reactProps$"))
     );
   }, elementId);
+}
+
+/** waitForHydration と同じ待ち方を、id の無い要素(ボタンなど)で行う */
+export async function waitForLocatorHydration(locator: Locator) {
+  await expect
+    .poll(() =>
+      locator.evaluate((element) =>
+        Object.keys(element).some((key) => key.startsWith("__reactProps$")),
+      ),
+    )
+    .toBe(true);
 }
 
 /** ログイン画面からログインする(結果は呼び出し側で確かめる) */

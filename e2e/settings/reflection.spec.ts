@@ -17,11 +17,22 @@ import {
   todayJst,
   weekdayOf,
 } from "../support/customer";
+import { waitForHydration, waitForLocatorHydration } from "../support/admin";
 
 test.use({ storageState: ADMIN_ACCOUNTS.owner.storageState });
 test.describe.configure({ mode: "serial" });
 
 const WEDNESDAY = 3;
+
+/**
+ * 設定画面を開き、画面の準備(hydration)が終わるまで待つ。終わる前に入力すると、
+ * 欄に値は入っても React の状態が変わらず、「保存する」が押せないまま時間切れになる
+ * (開発サーバーが重いときに起きた)
+ */
+async function openSettings(page: Page, path: string, elementId: string) {
+  await page.goto(path);
+  await waitForHydration(page, elementId);
+}
 
 /** 設定画面で、変えた節の「保存する」を押して保存の完了を待つ */
 async function save(page: Page) {
@@ -41,7 +52,7 @@ test("水曜日の閉店時刻を早めると、客側の水曜日の時刻が�
   page,
   browser,
 }, testInfo) => {
-  await page.goto("/admin/settings/business");
+  await openSettings(page, "/admin/settings/business", `close-${WEDNESDAY}`);
   await page.getByRole("textbox", { name: "水曜日の閉店時刻" }).fill("15:00");
   await save(page);
 
@@ -65,7 +76,7 @@ test("水曜日を定休にすると、客側のカレンダーで水曜日が�
   page,
   browser,
 }, testInfo) => {
-  await page.goto("/admin/settings/business");
+  await openSettings(page, "/admin/settings/business", `close-${WEDNESDAY}`);
   await page.getByRole("button", { name: "水曜日(営業)" }).click();
   await expect(
     page.getByRole("button", { name: "水曜日(定休)" }),
@@ -83,7 +94,7 @@ test("受付期間を7日にすると、客側のカレンダーで8日後より
   page,
   browser,
 }, testInfo) => {
-  await page.goto("/admin/settings/salon");
+  await openSettings(page, "/admin/settings/salon", "booking-window-days");
   await page.getByRole("spinbutton", { name: "受付期間" }).fill("7");
   await save(page);
 
@@ -99,7 +110,7 @@ test("直前締切を2日にすると、今日と明日の時刻が客側に出�
   page,
   browser,
 }, testInfo) => {
-  await page.goto("/admin/settings/salon");
+  await openSettings(page, "/admin/settings/salon", "min-lead-minutes");
   await page.getByRole("spinbutton", { name: "直前締切" }).fill("2880");
   await save(page);
 
@@ -129,7 +140,9 @@ test("メニューを追加すると客側に出て、「表示する」をオ�
 }, testInfo) => {
   const name = "E2E限定メニュー";
   await page.goto("/admin/settings/menus");
-  await page.getByRole("button", { name: "新規メニュー" }).click();
+  const newMenu = page.getByRole("button", { name: "新規メニュー" });
+  await waitForLocatorHydration(newMenu);
+  await newMenu.click();
   const dialog = page.getByRole("dialog", { name: "新規メニュー" });
   await dialog.getByRole("textbox", { name: "メニュー名" }).fill(name);
   await dialog
