@@ -10,6 +10,14 @@
 export const EXCLUSION_VIOLATION = "23P01";
 
 /**
+ * デッドロックの検出(deadlock_detected)。
+ * 重なる予約が本当に同時に届くと、EXCLUDE制約の確認で互いに相手の確定を待ち合い、
+ * 負けた側が 23P01 ではなくこのコードで取り消されることがある。
+ * アプリまで届くかは PostgREST の版による(v14.5 は内部でやり直し、v16.5 はそのまま返した)。
+ */
+export const DEADLOCK_DETECTED = "40P01";
+
+/**
  * 一意制約違反(unique_violation)。
  * 前日リマインドの push_messages_one_reminder_per_reservation(1予約1通。m5_notifications)などで返る。
  */
@@ -46,6 +54,26 @@ export function hasSqlState(error: unknown, code: string): boolean {
  */
 export function isSlotTakenError(error: unknown): boolean {
   return hasSqlState(error, EXCLUSION_VIOLATION);
+}
+
+/** DBがデッドロックを検出して、処理を取り消したことによる失敗か判定する。 */
+export function isDeadlockError(error: unknown): boolean {
+  return hasSqlState(error, DEADLOCK_DETECTED);
+}
+
+/**
+ * DBの書き込みを実行し、デッドロック(40P01)で取り消されたときだけ1回やり直す。
+ * 取り消された側の変更は何も残っていないので、やり直しても二重には保存されない。
+ * やり直すと、相手が確定していれば 23P01(枠埋まり)に、相手も失敗していれば成功になる。
+ * 例外(通信の失敗など)は保存されたか分からないので、やり直さずそのまま投げる。
+ *
+ * run は呼ばれるたびに新しいクエリを組み立てて返すこと。
+ */
+export async function retryOnceOnDeadlock<T extends { error: unknown }>(
+  run: () => PromiseLike<T>,
+): Promise<T> {
+  const first = await run();
+  return isDeadlockError(first.error) ? await run() : first;
 }
 
 /**
