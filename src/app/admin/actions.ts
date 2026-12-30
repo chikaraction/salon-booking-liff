@@ -24,7 +24,11 @@ import {
 import type { BusinessDay } from "@/lib/availability";
 import { isUuid } from "@/lib/booking";
 import { resolveBusinessDay, weeklyBusinessDayOf } from "@/lib/closures";
-import { isRpcRaisedError, isSlotTakenError } from "@/lib/db-errors";
+import {
+  isRpcRaisedError,
+  isSlotTakenError,
+  retryOnceOnDeadlock,
+} from "@/lib/db-errors";
 import {
   calendarWeekday,
   isCalendarDate,
@@ -406,15 +410,17 @@ export async function createProxyReservation(
       };
     }
 
-    const { data, error } = await supabase.rpc("admin_create_reservation", {
-      p_customer_id: value.customerId,
-      p_customer_name: value.customerName,
-      p_customer_phone: value.customerPhone,
-      p_staff_id: value.staffId,
-      p_start: jstDateTime(value.date, value.time).toISOString(),
-      p_menu_ids: value.menuIds,
-      p_note: input.note === "" ? null : input.note,
-    });
+    const { data, error } = await retryOnceOnDeadlock(() =>
+      supabase.rpc("admin_create_reservation", {
+        p_customer_id: value.customerId,
+        p_customer_name: value.customerName,
+        p_customer_phone: value.customerPhone,
+        p_staff_id: value.staffId,
+        p_start: jstDateTime(value.date, value.time).toISOString(),
+        p_menu_ids: value.menuIds,
+        p_note: input.note === "" ? null : input.note,
+      }),
+    );
 
     if (error !== null) {
       // EXCLUDE制約違反(SQLSTATE 23P01)= 事前チェック後に他の予約が入った
@@ -567,13 +573,15 @@ export async function updateAdminReservation(
       };
     }
 
-    const { data, error } = await supabase.rpc("admin_update_reservation", {
-      p_reservation_id: input.reservationId,
-      p_staff_id: value.staffId,
-      p_start: jstDateTime(value.date, value.time).toISOString(),
-      p_menu_ids: value.menuIds,
-      p_note: input.note === "" ? null : input.note,
-    });
+    const { data, error } = await retryOnceOnDeadlock(() =>
+      supabase.rpc("admin_update_reservation", {
+        p_reservation_id: input.reservationId,
+        p_staff_id: value.staffId,
+        p_start: jstDateTime(value.date, value.time).toISOString(),
+        p_menu_ids: value.menuIds,
+        p_note: input.note === "" ? null : input.note,
+      }),
+    );
 
     if (error !== null) {
       // EXCLUDE制約違反(SQLSTATE 23P01)= 事前チェック後に他の予約が入った。

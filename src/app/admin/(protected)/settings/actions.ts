@@ -47,6 +47,7 @@ import {
   resolveStaffWorkingDay,
   weeklyBusinessDayOf,
 } from "@/lib/closures";
+import { retryOnceOnDeadlock } from "@/lib/db-errors";
 import {
   validateDisplaySettingsInput,
   type DisplaySettingsInput,
@@ -688,13 +689,15 @@ export async function addStaffBlock(params: {
       return { ok: false, message };
     }
 
-    const { error } = await supabase.from("reservations").insert({
-      kind: "block",
-      source: "admin",
-      status: "confirmed",
-      staff_id: staffId,
-      during: formatTstzrange(range.value.start, range.value.end),
-    });
+    const { error } = await retryOnceOnDeadlock(() =>
+      supabase.from("reservations").insert({
+        kind: "block",
+        source: "admin",
+        status: "confirmed",
+        staff_id: staffId,
+        during: formatTstzrange(range.value.start, range.value.end),
+      }),
+    );
     if (error !== null) {
       if (isBlockConflictError(error)) {
         return { ok: false, message: BLOCK_CONFLICT_MESSAGE };
