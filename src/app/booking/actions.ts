@@ -21,7 +21,11 @@ import {
   validateCustomerInfo,
   type CustomerInfoErrors,
 } from "@/lib/booking";
-import { isReservationLimitError, isSlotTakenError } from "@/lib/db-errors";
+import {
+  isReservationLimitError,
+  isSlotTakenError,
+  retryOnceOnDeadlock,
+} from "@/lib/db-errors";
 import { isCalendarDate, jstCalendarDate } from "@/lib/jst";
 import {
   findCustomerByLineUserId,
@@ -307,11 +311,9 @@ export async function submitReservation(
     }
 
     // 変更モード: 変更元IDの形式が不正なら「存在しない予約」と同じ扱いにする
-    const isChange = input.changeReservationId !== undefined;
-    if (
-      input.changeReservationId !== undefined &&
-      !isUuid(input.changeReservationId)
-    ) {
+    const { changeReservationId } = input;
+    const isChange = changeReservationId !== undefined;
+    if (changeReservationId !== undefined && !isUuid(changeReservationId)) {
       return { ok: false, reason: "change_source_gone" };
     }
 
@@ -357,7 +359,7 @@ export async function submitReservation(
       jstCalendarDate(start),
       input.menuIds,
       new Date(),
-      input.changeReservationId,
+      changeReservationId,
     );
     if (day.kind === "invalid_menus") {
       return {
@@ -395,15 +397,17 @@ export async function submitReservation(
     //    1トランザクションで行う(23P01時は全体がロールバックし旧予約は無傷)
     const supabase = getServiceRoleClient();
     let reservationId: string;
-    if (input.changeReservationId !== undefined) {
-      const { data, error } = await supabase.rpc("change_reservation", {
-        p_line_user_id: verified.userId,
-        p_reservation_id: input.changeReservationId,
-        p_staff_id: staffId,
-        p_start: start.toISOString(),
-        p_menu_ids: [...new Set(input.menuIds)],
-        p_note: input.note ?? null,
-      });
+    if (changeReservationId !== undefined) {
+      const { data, error } = await retryOnceOnDeadlock(() =>
+        supabase.rpc("change_reservation", {
+          p_line_user_id: verified.userId,
+          p_reservation_id: changeReservationId,
+          p_staff_id: staffId,
+          p_start: start.toISOString(),
+          p_menu_ids: [...new Set(input.menuIds)],
+          p_note: input.note ?? null,
+        }),
+      );
       if (error !== null) {
         // EXCLUDE制約違反(SQLSTATE 23P01)= 事前チェック後に他の予約が入った
         if (isSlotTakenError(error)) {
@@ -433,15 +437,17 @@ export async function submitReservation(
       }
       reservationId = outcome.reservationId;
     } else {
-      const { data, error } = await supabase.rpc("create_reservation", {
-        p_line_user_id: verified.userId,
-        p_customer_name: newCustomer?.name ?? null,
-        p_customer_phone: newCustomer?.phone ?? null,
-        p_staff_id: staffId,
-        p_start: start.toISOString(),
-        p_menu_ids: [...new Set(input.menuIds)],
-        p_note: input.note ?? null,
-      });
+      const { data, error } = await retryOnceOnDeadlock(() =>
+        supabase.rpc("create_reservation", {
+          p_line_user_id: verified.userId,
+          p_customer_name: newCustomer?.name ?? null,
+          p_customer_phone: newCustomer?.phone ?? null,
+          p_staff_id: staffId,
+          p_start: start.toISOString(),
+          p_menu_ids: [...new Set(input.menuIds)],
+          p_note: input.note ?? null,
+        }),
+      );
       if (error !== null) {
         // EXCLUDE制約違反(SQLSTATE 23P01)= 事前チェック後に他の予約が入った
         if (isSlotTakenError(error)) {
