@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   hasSqlState,
+  isDeadlockError,
   isReservationLimitError,
   isRpcRaisedError,
   isSlotTakenError,
+  retryOnceOnDeadlock,
 } from "./db-errors";
 
 describe("hasSqlState: SQLSTATE の一致判定", () => {
@@ -78,5 +80,66 @@ describe("isReservationLimitError: 1人あたりの予約上限超過の判定",
     expect(isReservationLimitError({ code: "P0001" })).toBe(false);
     expect(isReservationLimitError(null)).toBe(false);
     expect(isReservationLimitError(new Error("network"))).toBe(false);
+  });
+});
+
+describe("isDeadlockError: デッドロックで取り消されたことの判定", () => {
+  it("SQLSTATE 40P01 のエラーをデッドロックと判定する", () => {
+    expect(isDeadlockError({ code: "40P01" })).toBe(true);
+  });
+
+  it("それ以外のエラーはデッドロックではない", () => {
+    expect(isDeadlockError({ code: "23P01" })).toBe(false);
+    expect(isDeadlockError({ code: "40001" })).toBe(false);
+    expect(isDeadlockError(null)).toBe(false);
+    expect(isDeadlockError(new Error("network"))).toBe(false);
+  });
+});
+
+describe("retryOnceOnDeadlock: デッドロックのときだけ1回やり直す", () => {
+  const deadlock = { data: null, error: { code: "40P01" } };
+  const slotTaken = { data: null, error: { code: "23P01" } };
+  const success = { data: "予約ID", error: null };
+
+  it("成功したら、やり直さずにその結果を返す", async () => {
+    const run = vi.fn().mockResolvedValueOnce(success);
+    expect(await retryOnceOnDeadlock(run)).toBe(success);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("枠埋まり(23P01)なら、やり直さずにその結果を返す", async () => {
+    const run = vi.fn().mockResolvedValueOnce(slotTaken);
+    expect(await retryOnceOnDeadlock(run)).toBe(slotTaken);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("デッドロックのあとで枠が埋まっていたら、枠埋まりの結果を返す", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(deadlock)
+      .mockResolvedValueOnce(slotTaken);
+    expect(await retryOnceOnDeadlock(run)).toBe(slotTaken);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("デッドロックのあとで枠が空いていたら、成功の結果を返す", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(deadlock)
+      .mockResolvedValueOnce(success);
+    expect(await retryOnceOnDeadlock(run)).toBe(success);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("やり直してもデッドロックなら、2回であきらめてその結果を返す", async () => {
+    const run = vi.fn().mockResolvedValue(deadlock);
+    expect(await retryOnceOnDeadlock(run)).toBe(deadlock);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("例外が投げられたら、保存されたか分からないのでやり直さない", async () => {
+    const run = vi.fn().mockRejectedValue(new Error("network"));
+    await expect(retryOnceOnDeadlock(run)).rejects.toThrow("network");
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
